@@ -72,7 +72,8 @@ WHAT IS SENT
     Windows Update policy, pending updates (titles and KB numbers), and recent
         update history (titles only)
     Whether a reboot is pending
-    Defender, firewall, Secure Boot, TPM and BitLocker state
+    Defender, firewall, Secure Boot, TPM and BitLocker state (including
+        whether BitLocker management is available)
     Status of a short fixed list of Windows services
     Counts of recent system errors, by source name only
 

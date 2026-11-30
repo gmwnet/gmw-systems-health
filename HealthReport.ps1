@@ -196,7 +196,7 @@ param(
 # conflated.
 # -----------------------------------------------------------------------------
 
-$AgentVersion  = '0.1.7'
+$AgentVersion  = '0.1.8'
 $SchemaVersion = 1
 
 # Every timestamp in this report uses this one format: UTC, fixed width, explicit Z.
@@ -922,7 +922,18 @@ $report.security.tpm = Collect 'tpm' {
     }
 }
 
+# Get-BitLockerVolume ships with the BitLocker feature. Windows Server can be
+# installed without it, and then the command simply does not exist. That is a
+# capability fact, not a failed collection: treating it as an error would flag a
+# healthy server Attention forever. Record the capability separately and return
+# an empty list, which the server already renders as "not collected".
+$bitLockerAvailable = $false
+try { $bitLockerAvailable = [bool](Get-Command Get-BitLockerVolume -ErrorAction Stop) } catch { }
+$report.security.bitLockerAvailable = $bitLockerAvailable
+
 $report.security.bitLocker = Collect 'bitLocker' {
+
+    if (-not $bitLockerAvailable) { return ,@() }
 
     # Requires elevation. EncryptionPercentage is included because "EncryptionInProgress"
     # for six months means something is stuck, which volume status alone hides.

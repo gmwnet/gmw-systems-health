@@ -4,6 +4,18 @@ Versions follow the tag in this repository, and `$AgentVersion` in `HealthReport
 must match the tag exactly. The release workflow fails the build if they diverge, so the
 number a client sees in a report is the version they actually have.
 
+## 0.1.8 - 2026-11-30
+
+BitLocker absence is a fact, not a collection failure.
+
+- `security.bitLockerAvailable` records whether the BitLocker management cmdlets are
+  present. Windows Server can be installed without the BitLocker feature, in which case
+  `Get-BitLockerVolume` does not exist. That used to raise `CommandNotFoundException` and
+  put a healthy server into Attention; the section now returns an empty `bitLocker` list
+  and `bitLockerAvailable: false`, with no collection error.
+- No change to what is collected where the cmdlets are present, or to where reports are
+  sent.
+
 ## 0.1.7 - 2026-11-22
 
 Pending updates now carry a release date, so a count can be judged.
