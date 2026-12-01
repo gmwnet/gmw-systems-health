@@ -2,7 +2,7 @@ GMW SYSTEMS HEALTH REPORT
 What this is, and how to check it before you trust it
 =====================================================
 
-Version 0.1.1. An early release with limited field use. This file describes it in
+Version 0.1.8. An early release with limited field use. This file describes it in
 enough detail that you can decide for yourself whether that is acceptable.
 
 
