@@ -117,9 +117,7 @@ WHERE IT GOES
     written into provision.json, in this bundle. Open that file and read it:
     that address, not this document, is what the agent will actually do.
 
-    A GMW Systems production deployment reports to:
-
-        https://apps.gmwsys.com/api/health-report.php
+    A GMW Systems production deployment reports to our client portal server.
 
     If the address in your provision.json is on a gmwtest.net host instead, you
     are holding a development build. It is useful for testing and it is not for
