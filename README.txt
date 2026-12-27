@@ -5,6 +5,25 @@ What this is, and how to check it before you trust it
 Version 0.1.8. An early release with limited field use. This file describes it in
 enough detail that you can decide for yourself whether that is acceptable.
 
+This repository is public so existing and prospective clients, and the people
+they ask to review it, can read the source before trusting it. The agents here
+are built and supported for GMW Systems clients only; they are not a
+general-purpose product, and no support is offered outside our client
+deployments.
+
+
+ALSO IN THIS REPOSITORY: THE SYNOLOGY NAS COLLECTOR
+
+The Windows agent files described here are accompanied by a separate Synology DSM
+collector in synology/ (synology/gmw-synology-health.sh, with its own
+documentation in synology/README.txt and an agent.env.example template). It is a
+plain POSIX shell script run by a DSM Task Scheduler task, posts the same report
+contract to the same portal endpoint, and has its own release tags
+(synology-v<version>). Some statements in this Windows README do not carry across
+unchanged: the Synology collector sends the NAS hostname, stores its key in a
+0600 agent.env file rather than DPAPI, and its DSM update check contacts
+Synology's update service. Read synology/README.txt before installing it.
+
 
 WHY YOU HAVE THIS FILE
 

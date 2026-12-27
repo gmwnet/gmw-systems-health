@@ -1,14 +1,15 @@
 name: release
 
-# Tag v0.1.0 -> checksums, zip, build provenance, GitHub release.
-# The published SHA256SUMS.txt is the "available independently of the bundle" source that
-# README.txt promises. It covers the source files only: provision.json is per-machine and
-# must never appear here.
+# Tag v0.1.0 (Windows) or synology-v0.3.1 (Synology) -> checksums, zip, build
+# provenance, GitHub release. The published SHA256SUMS.txt is the "available
+# independently of the bundle" source that README.txt promises. It covers the
+# source files only: provision.json / agent.env are per-machine and never appear.
 
 on:
   push:
     tags:
       - 'v*'
+      - 'synology-v*'
 
 permissions:
   contents: write
@@ -17,6 +18,7 @@ permissions:
 
 jobs:
   release:
+    if: startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -68,3 +70,55 @@ jobs:
             `SHA256SUMS.txt` covers every file in this release. Per-machine bundles are
             minted from these files; `provision.json` is generated per client and is never
             part of a release.
+
+  synology-release:
+    if: startsWith(github.ref_name, 'synology-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: AgentVersion must match the tag
+        run: |
+          tag="${GITHUB_REF_NAME#synology-v}"
+          ver=$(grep -oE '"agentVersion"[[:space:]]*:[[:space:]]*"[^"]+"' synology/gmw-synology-health.sh \
+                | sed -E 's/.*"([^"]+)"/\1/' | head -n1)
+          echo "tag=$tag  agentVersion=$ver"
+          if [ -z "$ver" ]; then
+            echo "::error::Could not read agentVersion from synology/gmw-synology-health.sh"
+            exit 1
+          fi
+          if [ "$ver" != "${tag}-synology" ]; then
+            echo "::error::agentVersion ($ver) does not match tag (expected ${tag}-synology). Bump the script or re-tag."
+            exit 1
+          fi
+
+      - name: Build checksums
+        run: |
+          sha256sum synology/gmw-synology-health.sh synology/agent.env.example \
+                    synology/README.txt README.txt LICENSE CHANGELOG.md > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Build source bundle
+        run: |
+          tag="${GITHUB_REF_NAME#synology-v}"
+          zip -q "synology-health-agent-v${tag}.zip" \
+              synology/gmw-synology-health.sh synology/agent.env.example \
+              synology/README.txt README.txt LICENSE CHANGELOG.md
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1
+        with:
+          subject-path: 'synology-health-agent-v*.zip'
+
+      - name: Publish release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: |
+            synology-health-agent-v*.zip
+            SHA256SUMS.txt
+          generate_release_notes: true
+          body: |
+            Source release for the GMW Systems Health Report Synology NAS collector.
+
+            `SHA256SUMS.txt` covers every file in this release. Per-device `agent.env`
+            files are generated per NAS and are never part of a release.

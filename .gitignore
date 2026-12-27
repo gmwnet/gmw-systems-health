@@ -1,10 +1,13 @@
 # Provisioning material - NEVER commit. A key here is public forever.
 provision.json
+agent.env
+*.env
 *.key
 *.pfx
 *.p12
 spool/
 client.key
+synology/tmp/
 
 # Per-machine bundles and local test bundles
 *.zip

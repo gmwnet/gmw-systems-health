@@ -4,6 +4,28 @@ Versions follow the tag in this repository, and `$AgentVersion` in `HealthReport
 must match the tag exactly. The release workflow fails the build if they diverge, so the
 number a client sees in a report is the version they actually have.
 
+The Synology NAS collector (`synology/gmw-synology-health.sh`) has its own version
+line, tagged `synology-v<version>`. Its `meta.agentVersion` (`<version>-synology`)
+must match the tag suffix, and the same release workflow fails if they diverge.
+
+## Synology collector 0.3.1-synology - 2026-12-27
+
+First public release of the Synology NAS collector (`synology/gmw-synology-health.sh`).
+
+- One plain POSIX shell script with an `agent.env` file, run by a DSM Task Scheduler
+  user-defined script (root recommended); it collects one report, posts it to the
+  same portal endpoint as the Windows agent, and exits.
+- Collects DSM version/build, hostname, uptime, CPU/memory, mounted volumes, RAID
+  arrays with hot-spare handling, btrfs scrub state, physical disk SMART data,
+  24-hour disk reset counts, and DSM update availability.
+- DSM update check supports DSM 6 (`synoupgrade --check-smallupdate` plus the
+  `autoupdate.notify` fallback) and DSM 7.4 (`synoupgrade --check` plus the JSON at
+  `/var/update/check_result/update`).
+- Root-only data (SMART, scrub, disk resets, DSM 7 update result) is left null on a
+  non-root run; the report records `meta.isAdmin`.
+- `synology/README.txt` documents what is sent, what is not sent, the extra Synology
+  updater call, root requirements, and how to remove the agent.
+
 ## 0.1.8 - 2026-11-30
 
 BitLocker absence is a fact, not a collection failure.
