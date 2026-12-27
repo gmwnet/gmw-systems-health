@@ -28,7 +28,7 @@ state, writes one JSON file, posts it over HTTPS, and exits. Nothing stays
 resident between runs.
 
 Tested on Synology DSM 6.2.4-25556 and DSM 7.4.1-90080. Other DSM versions and
-models are not tested and are outside what GMW Systems supports.
+models might work but are outside the scope of this documentation.
 
 
 WHAT IT ACTUALLY DOES
