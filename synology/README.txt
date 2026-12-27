@@ -27,9 +27,8 @@ service, a daemon, or a scheduled task in any other system. It reads system
 state, writes one JSON file, posts it over HTTPS, and exits. Nothing stays
 resident between runs.
 
-Tested on Synology DSM 6.2.4-25556 (RS2212RP+) and DSM 7.4.1-90080
-(RS1619xs+). Other DSM versions and models are not tested and are outside what
-GMW Systems supports.
+Tested on Synology DSM 6.2.4-25556 and DSM 7.4.1-90080. Other DSM versions and
+models are not tested and are outside what GMW Systems supports.
 
 
 WHAT IT ACTUALLY DOES
