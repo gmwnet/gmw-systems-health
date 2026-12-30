@@ -2,7 +2,7 @@ GMW SYSTEMS HEALTH REPORT
 What this is, and how to check it before you trust it
 =====================================================
 
-Version 0.1.8. An early release with limited field use. This file describes it in
+Version 0.2.0. An early release with limited field use. This file describes it in
 enough detail that you can decide for yourself whether that is acceptable.
 
 This repository is public so existing and prospective clients, and the people
@@ -93,6 +93,11 @@ WHAT IS SENT
     Whether a reboot is pending
     Defender, firewall, Secure Boot, TPM and BitLocker state (including
         whether BitLocker management is available)
+    Installed software: application names, versions and publishers only
+    Defender detection history for the last 30 days (when, threat name,
+        outcome) and quick/full scan times and status
+    Registered antivirus products and the names of known remote-management
+        and remote-access tools found on the computer
     Status of a short fixed list of Windows services
     Counts of recent system errors, by source name only
 
@@ -109,6 +114,8 @@ WHAT IS NOT SENT
     Any file names, document titles, or event log message text
     Drive volume labels (people name their drives after themselves)
     MAC address, or location
+    Application install paths, product codes or registry keys
+    Defender detection process names or threat file paths
 
 One distinction worth being precise about: the agent does not read or send your
 IP address. Our web server does record the source address of each connection, as
@@ -294,7 +301,7 @@ Claims this bundle makes, each one checkable in the scripts:
 Known limitations, stated rather than hidden:
 
     - Not code-signed. Delivery and an out-of-band hash are the substitute.
-    - Version 0.1.1: early, limited field use.
+    - Version 0.2.0: early, limited field use.
     - The agent ID is random, but GMW Systems holds the mapping from that ID to
       the client and machine it was issued for.
     - -ExecutionPolicy Bypass appears in both .cmd wrappers, because without a

@@ -8,6 +8,27 @@ The Synology NAS collector (`synology/gmw-synology-health.sh`) has its own versi
 line, tagged `synology-v<version>`. Its `meta.agentVersion` (`<version>-synology`)
 must match the tag suffix, and the same release workflow fails if they diverge.
 
+## 0.2.0 - 2026-12-30
+
+Three additive read-only sections; `schemaVersion` stays 1.
+
+- `software` — installed software inventory from the uninstall registry:
+  name, version, publisher. Hidden components, patches and update entries are
+  skipped; per-user installs from loaded user hives are included. Install
+  paths, product codes, registry keys and SIDs are never sent. Sorted and
+  capped at 500 entries.
+- `defenderThreats` — Defender detection history for the last 30 days (time,
+  threat name, severity/category IDs, action success, status ID) plus quick
+  and full scan state (start/end, age, overdue, required, signature version).
+  Defender process names and resource paths are deliberately dropped.
+- `securityProducts` — registered antivirus products from Windows Security
+  Center and known third-party management / remote-access products (Datto,
+  RocketCyber, Webroot, Splashtop, Kaseya VSA, PC Therapist, DWService,
+  TeamViewer, AnyDesk, Glance and others) matched across uninstall entries,
+  services, drivers, scheduled tasks and running processes. Evidence names
+  only; paths are matched on but never sent.
+- No change to existing sections or to where reports are sent.
+
 ## Synology collector 0.3.1-synology - 2026-12-27
 
 First public release of the Synology NAS collector (`synology/gmw-synology-health.sh`).

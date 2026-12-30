@@ -19,9 +19,10 @@
     running afterwards. See DESIGN RULE 4.
 
     The output is a single JSON object with one top-level key per subject area
-    (os, memory, storage, windowsUpdate, and so on). Anything that failed to
-    collect is listed under "collectionErrors" instead of aborting the run, so a
-    single unavailable counter never costs you the whole report.
+    (os, memory, storage, windowsUpdate, software, defenderThreats,
+    securityProducts, and so on). Anything that failed to collect is listed
+    under "collectionErrors" instead of aborting the run, so a single
+    unavailable counter never costs you the whole report.
 
     DESIGN RULE 1 - RAW FACTS ONLY.
     This script reports what is. It does not decide what is good or bad. There
@@ -167,6 +168,14 @@
       hardware manufacturer/model   CPU, GPU, disk model names
       volume labels                 timezone                  IP / MAC addresses
       event log messages (they routinely contain usernames and file paths)
+      install paths / product codes / registry keys
+      Defender detection process names and resource paths
+
+    The 0.2.0 read-only sections add installed software names, versions and
+    publishers, Defender detection/scan history (times, threat names, outcome)
+    and the names of registered antivirus and known remote-management products
+    (matched from the same signatures the one-off cleanup scripts use). They do
+    not add any of the excluded identifiers above.
 
     Attribution is handled out of band: the server keeps its own mapping from
     agent ID to a human label, populated when the agent is registered. Nothing
@@ -196,7 +205,7 @@ param(
 # conflated.
 # -----------------------------------------------------------------------------
 
-$AgentVersion  = '0.1.8'
+$AgentVersion  = '0.2.0'
 $SchemaVersion = 1
 
 # Every timestamp in this report uses this one format: UTC, fixed width, explicit Z.
@@ -214,7 +223,7 @@ $script:UtcFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
 $script:StartedAt = Get-Date
 
 # Failures are accumulated here rather than thrown. One dead section must never
-# cost the other thirteen. Declared once and shared by the Collect helper below.
+# cost the others. Declared once and shared by the Collect helper below.
 $script:CollectErrors = New-Object 'System.Collections.Generic.List[object]'
 
 # =============================================================================
@@ -251,7 +260,8 @@ function Collect {
         section then serialises as an object on a machine with one item and an
         array on a machine with two. The comma emits the array as a single
         object, which is the only way to keep it an array without changing what
-        the section means. Six sections return lists; all six carry the comma.
+        the section means. Seven sections return lists; all seven carry the
+        comma (the newest is `software`).
 
     .PARAMETER Section
         Name recorded in collectionErrors. Kept stable so the server can group
@@ -306,6 +316,31 @@ function Get-Gb {
 
     if ($null -eq $Bytes) { return $null }
     [math]::Round([double]$Bytes / 1GB, 2)
+}
+
+function ConvertTo-UtcText {
+    <#
+    .SYNOPSIS
+        Formats a WMI/Defender date value in the report's one UTC format.
+
+    .DESCRIPTION
+        Defender cmdlets return DateTime values in local time, and some CIM
+        values arrive as strings. Guarding the conversion here keeps each new
+        section from repeating the null and type checks; an unusable value
+        becomes null rather than failing the section.
+    #>
+    param($Value)
+
+    if ($null -eq $Value) { return $null }
+    try {
+        if ($Value -is [datetimeoffset]) {
+            return $Value.UtcDateTime.ToString($script:UtcFormat)
+        }
+        $dt = if ($Value -is [datetime]) { $Value } else { [datetime]::Parse([string]$Value) }
+        if ($dt -eq [datetime]::MinValue) { return $null }
+        return $dt.ToUniversalTime().ToString($script:UtcFormat)
+    }
+    catch { return $null }
 }
 
 function Test-Admin {
@@ -950,7 +985,327 @@ $report.security.bitLocker = Collect 'bitLocker' {
 }
 
 # =============================================================================
-# SECTION 15 - CRITICAL SERVICES
+# SECTION 15 - INSTALLED SOFTWARE INVENTORY
+# =============================================================================
+
+# Names, versions and publishers only: what Add/Remove Programs shows, minus
+# the install paths, product codes and other user-specific metadata around it.
+# This is a list of programs, not a record of what anyone did with them - no
+# window titles, no documents, no file names.
+#
+# SystemComponent entries and ParentKeyName entries are skipped because they
+# are hidden runtime pieces and patches, not software a person installed.
+# Update/Hotfix release types are skipped for the same reason: they flood the
+# list and change every patch Tuesday, which would drown the changes worth
+# seeing.
+#
+# The list is sorted by name, version and publisher and capped, so it is
+# diffable and a broken registry cannot grow the report without bound.
+
+$report.software = Collect 'software' {
+
+    $roots = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    )
+
+    # Per-user installs (Teams, Zoom and similar) live in loaded user hives.
+    # The hive names are SIDs; they are used only to look the entries up and
+    # are never copied into the report.
+    try {
+        foreach ($hive in @(Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue |
+                    Where-Object { $_.PSChildName -match '^S-1-5-21-[\d-]+$' })) {
+            $roots += "Registry::HKEY_USERS\$($hive.PSChildName)\Software\Microsoft\Windows\CurrentVersion\Uninstall\*"
+        }
+    }
+    catch { }
+
+    $seen = @{}
+    $items = New-Object 'System.Collections.Generic.List[object]'
+
+    foreach ($entry in @(Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue)) {
+        if (-not $entry.DisplayName) { continue }
+        if ($entry.SystemComponent -eq 1) { continue }
+        if ($entry.ParentKeyName) { continue }
+        if ($entry.ReleaseType -and ([string]$entry.ReleaseType -match 'Update|Hotfix')) { continue }
+
+        $name = ([string]$entry.DisplayName).Trim()
+        if ($name -eq '') { continue }
+        $version   = if ($entry.DisplayVersion) { ([string]$entry.DisplayVersion).Trim() } else { '' }
+        $publisher = if ($entry.Publisher)      { ([string]$entry.Publisher).Trim() }      else { '' }
+
+        if ($name.Length -gt 128)      { $name = $name.Substring(0, 128) }
+        if ($version.Length -gt 64)    { $version = $version.Substring(0, 64) }
+        if ($publisher.Length -gt 128) { $publisher = $publisher.Substring(0, 128) }
+
+        $key = ($name + [char]0 + $version + [char]0 + $publisher).ToLowerInvariant()
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+
+        $items.Add([ordered]@{
+            name      = $name
+            version   = if ($version -ne '') { $version } else { $null }
+            publisher = if ($publisher -ne '') { $publisher } else { $null }
+        })
+    }
+
+    $sorted = @($items | Sort-Object @{ Expression = { $_.name } }, @{ Expression = { $_.version } }, @{ Expression = { $_.publisher } })
+    if ($sorted.Count -gt 500) { $sorted = $sorted[0..499] }
+
+    # Leading comma: this section returns a LIST, so it must leave Collect as
+    # an array even when the machine has one entry (see the list-shape note).
+    ,@($sorted | ForEach-Object {
+        [ordered]@{
+            name      = $_.name
+            version   = $_.version
+            publisher = $_.publisher
+        }
+    })
+}
+
+# =============================================================================
+# SECTION 16 - DEFENDER DETECTION AND SCAN HISTORY
+# =============================================================================
+
+# Get-MpComputerStatus says what Defender is doing now; these show what it has
+# actually found and scanned. Times, threat names, severity/category IDs and
+# the outcome are included. The process name and resource paths that Defender
+# attaches to a detection are deliberately dropped: those carry user folder
+# names and document paths and are the same personal data the rest of the
+# report refuses to send.
+#
+# The window is 30 days and detections are capped so one noisy infection cannot
+# dominate the payload. $report.security.defender already carries the live
+# status; this section records history alongside it.
+
+$report.defenderThreats = Collect 'defenderThreats' {
+
+    $windowDays = 30
+    $since = (Get-Date).AddDays(-1 * $windowDays)
+    $m = Get-MpComputerStatus -ErrorAction Stop
+
+    $threatMeta = @{}
+    $activeNames = New-Object 'System.Collections.Generic.List[string]'
+    $activeCount = 0
+
+    try {
+        foreach ($t in @(Get-MpThreat -ErrorAction SilentlyContinue)) {
+            $tid = [string]$t.ThreatID
+            if ($tid -ne '') {
+                $threatMeta[$tid] = [ordered]@{
+                    name       = if ($t.ThreatName) { [string]$t.ThreatName } else { $null }
+                    severityId = $t.SeverityID
+                    categoryId = $t.CategoryID
+                }
+            }
+            if ($t.IsActive) {
+                $activeCount++
+                if ($t.ThreatName) { $activeNames.Add([string]$t.ThreatName) }
+            }
+        }
+    }
+    catch { }
+
+    $detections = New-Object 'System.Collections.Generic.List[object]'
+    try {
+        foreach ($d in @(Get-MpThreatDetection -ErrorAction SilentlyContinue)) {
+            $when = $d.InitialDetectionTime
+            if ($null -eq $when) { continue }
+            try {
+                if ([datetime]$when -lt $since) { continue }
+            }
+            catch { continue }
+
+            $tid = [string]$d.ThreatID
+            $meta = $threatMeta[$tid]
+
+            $detections.Add([ordered]@{
+                detectedUtc    = (ConvertTo-UtcText $when)
+                lastChangedUtc = (ConvertTo-UtcText $d.LastThreatStatusChangeTime)
+                threat         = if ($meta -and $meta.name) { $meta.name } else { $null }
+                severityId     = if ($meta) { $meta.severityId } else { $null }
+                categoryId     = if ($meta) { $meta.categoryId } else { $null }
+                actionSuccess  = $d.ActionSuccess
+                statusId       = $d.ThreatStatusID
+            })
+        }
+    }
+    catch { }
+
+    $sorted = @($detections | Sort-Object @{ Expression = { $_.detectedUtc } } -Descending)
+    if ($sorted.Count -gt 50) { $sorted = $sorted[0..49] }
+
+    # Never-scanned is reported by Defender as uint32 max; a real age is what
+    # the server wants, a sentinel is not.
+    $quickAge = $m.QuickScanAge
+    if ($null -ne $quickAge -and [uint64]$quickAge -ge 4294967295) { $quickAge = $null }
+    $fullAge = $m.FullScanAge
+    if ($null -ne $fullAge -and [uint64]$fullAge -ge 4294967295) { $fullAge = $null }
+
+    [ordered]@{
+        windowDays = $windowDays
+        scans = [ordered]@{
+            quick = [ordered]@{
+                startUtc         = (ConvertTo-UtcText $m.QuickScanStartTime)
+                endUtc           = (ConvertTo-UtcText $m.QuickScanEndTime)
+                ageDays          = $quickAge
+                overdue          = $m.QuickScanOverdue
+                signatureVersion = $m.QuickScanSignatureVersion
+            }
+            full = [ordered]@{
+                startUtc         = (ConvertTo-UtcText $m.FullScanStartTime)
+                endUtc           = (ConvertTo-UtcText $m.FullScanEndTime)
+                ageDays          = $fullAge
+                overdue          = $m.FullScanOverdue
+                required         = $m.FullScanRequired
+                signatureVersion = $m.FullScanSignatureVersion
+            }
+        }
+        signaturesOutOfDate = $m.DefenderSignaturesOutOfDate
+        detectionCount      = $detections.Count
+        activeCount         = $activeCount
+        activeThreats       = @($activeNames | Select-Object -Unique)
+        detections          = $sorted
+    }
+}
+
+# =============================================================================
+# SECTION 17 - SECURITY AND REMOTE-ACCESS PRODUCT INVENTORY
+# =============================================================================
+
+# A standing answer to "are any old agents still on this PC?". Registered
+# antivirus products come from Windows Security Center. Known third-party
+# management and remote-access products are looked up by signature across
+# uninstall entries, services, drivers, scheduled tasks and running processes.
+# Evidence names only - install paths and process paths are matched on but not
+# transmitted, because they routinely contain user names.
+#
+# The signature list matches the checks in Test-PostRemovalState.ps1,
+# Test-FleetProtection.ps1 and Get-WebrootState.ps1 so the standing report and
+# the one-off cleanup scripts agree about what "leftover" means.
+
+$report.securityProducts = Collect 'securityProducts' {
+
+    # Process.Path and a few service properties throw on protected processes.
+    # Suppress those inside this block only; Collect still turns any real
+    # failure into a section error.
+    $ErrorActionPreference = 'SilentlyContinue'
+
+    $avRows = New-Object 'System.Collections.Generic.List[object]'
+    $avOk = $true
+    try {
+        foreach ($av in @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop)) {
+            if (-not $av.displayName) { continue }
+            $avRows.Add([ordered]@{
+                name  = [string]$av.displayName
+                state = [int]$av.productState
+            })
+        }
+    }
+    catch { $avOk = $false }
+
+    $signatures = @(
+        @{ id = 'datto-edr';      label = 'Datto EDR';              category = 'previous-provider'; pattern = 'Datto\s*EDR|DattoEDR|Infocyte' }
+        @{ id = 'datto-rmm';      label = 'Datto RMM';              category = 'previous-provider'; pattern = 'Datto\s*RMM|CentraStage|CagService|AEMAgent|RMM\.WebRemote' }
+        @{ id = 'datto-rollback'; label = 'Datto Rollback';         category = 'previous-provider'; pattern = 'Datto.*Rollback|Rollback.*Datto' }
+        @{ id = 'rocketcyber';    label = 'RocketCyber';            category = 'previous-provider'; pattern = 'RocketCyber|RocketAgent' }
+        @{ id = 'webroot';        label = 'Webroot';                category = 'previous-provider'; pattern = 'Webroot|WRSA|WRSVC|WRCore|WRRedirect|WRSky|WRData|WRSS' }
+        @{ id = 'splashtop';      label = 'Splashtop';              category = 'previous-provider'; pattern = 'Splashtop|SRService|SRManager|SRFeature|SRPolicy' }
+        @{ id = 'kaseya-vsa';     label = 'Kaseya VSA';             category = 'previous-provider'; pattern = 'Kaseya|VSA\s*X|VSAX' }
+        @{ id = 'pc-therapist';   label = 'PC Therapist / Serbyte'; category = 'previous-provider'; pattern = 'PC Therapist|Serbyte' }
+        @{ id = 'dwservice';      label = 'DWService';              category = 'remote-access';     pattern = 'DWAgent|DWService' }
+        @{ id = 'teamviewer';     label = 'TeamViewer';             category = 'remote-access';     pattern = 'TeamViewer' }
+        @{ id = 'anydesk';        label = 'AnyDesk';                category = 'remote-access';     pattern = 'AnyDesk' }
+        @{ id = 'glance';         label = 'Glance';                 category = 'remote-access';     pattern = '\bGlance\b|GlanceCustomer|GlanceSupport' }
+        @{ id = 'rustdesk';       label = 'RustDesk';               category = 'remote-access';     pattern = 'RustDesk' }
+        @{ id = 'screenconnect';  label = 'ScreenConnect';          category = 'remote-access';     pattern = 'ScreenConnect|ConnectWise' }
+        @{ id = 'logmein';        label = 'LogMeIn / GoTo';         category = 'remote-access';     pattern = 'LogMeIn|GoToAssist|GoTo Resolve|GoToMeeting' }
+        @{ id = 'chrome-remote';  label = 'Chrome Remote Desktop';  category = 'remote-access';     pattern = 'Chrome Remote Desktop' }
+        @{ id = 'quick-assist';   label = 'Quick Assist';           category = 'remote-access';     pattern = 'Quick Assist' }
+        @{ id = 'vnc';            label = 'VNC';                    category = 'remote-access';     pattern = 'TightVNC|UltraVNC|RealVNC|winvnc|vncserver' }
+        @{ id = 'supremo';        label = 'Supremo';                category = 'remote-access';     pattern = 'Supremo' }
+        @{ id = 'awesun';         label = 'AweSun';                 category = 'remote-access';     pattern = 'AweSun' }
+        @{ id = 'ultraviewer';    label = 'UltraViewer';            category = 'remote-access';     pattern = 'UltraViewer' }
+        @{ id = 'radmin';         label = 'Radmin';                 category = 'remote-access';     pattern = 'Radmin' }
+    )
+
+    $uninstRoots = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    )
+    $apps = @(Get-ItemProperty -Path $uninstRoots -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName })
+    $services = @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue)
+    $drivers = @(Get-CimInstance Win32_SystemDriver -ErrorAction SilentlyContinue)
+    $tasks = @()
+    try { $tasks = @(Get-ScheduledTask -ErrorAction Stop) } catch { }
+    $procs = @(Get-Process -ErrorAction SilentlyContinue)
+
+    # Resolve each row once into { name, text } before matching against the
+    # signature list. Reading Process.Path repeatedly in the inner loop is
+    # slow on protected processes; one pass keeps the whole section under a
+    # second.
+    $appRows = @($apps | ForEach-Object {
+        [pscustomobject]@{ name = ([string]$_.DisplayName).Trim(); text = ("{0} {1}" -f $_.DisplayName, $_.PSChildName) }
+    } | Where-Object { $_.name })
+    $svcRows = @($services | ForEach-Object {
+        [pscustomobject]@{ name = [string]$_.Name; text = ("{0} {1} {2}" -f $_.Name, $_.DisplayName, $_.PathName) }
+    } | Where-Object { $_.name })
+    $drvRows = @($drivers | ForEach-Object {
+        [pscustomobject]@{ name = [string]$_.Name; text = ("{0} {1} {2}" -f $_.Name, $_.DisplayName, $_.PathName) }
+    } | Where-Object { $_.name })
+    $taskRows = @($tasks | ForEach-Object {
+        $taskFull = ("{0}{1}" -f $_.TaskPath, $_.TaskName)
+        [pscustomobject]@{ name = $taskFull; text = $taskFull }
+    } | Where-Object { $_.name })
+    $procRows = @($procs | ForEach-Object {
+        $pName = [string]$_.ProcessName
+        $pPath = ''
+        try { $pPath = [string]$_.Path } catch { }
+        [pscustomobject]@{ name = $pName; text = ("{0} {1}" -f $pName, $pPath) }
+    } | Where-Object { $_.name })
+
+    $products = New-Object 'System.Collections.Generic.List[object]'
+
+    foreach ($sig in $signatures) {
+        $rx = $sig.pattern
+
+        $appHits = @($appRows | Where-Object { $_.text -match $rx } |
+                        ForEach-Object { $_.name } | Select-Object -Unique | Select-Object -First 10)
+        $svcHits = @($svcRows | Where-Object { $_.text -match $rx } |
+                        ForEach-Object { $_.name } | Select-Object -Unique | Select-Object -First 10)
+        $drvHits = @($drvRows | Where-Object { $_.text -match $rx } |
+                        ForEach-Object { $_.name } | Select-Object -Unique | Select-Object -First 10)
+        $taskHits = @($taskRows | Where-Object { $_.text -match $rx } |
+                        ForEach-Object { $_.name } | Select-Object -Unique | Select-Object -First 10)
+        $procHits = @($procRows | Where-Object { $_.text -match $rx } |
+                        ForEach-Object { $_.name } | Select-Object -Unique | Select-Object -First 10)
+
+        if (($appHits.Count + $svcHits.Count + $drvHits.Count + $taskHits.Count + $procHits.Count) -eq 0) { continue }
+
+        $products.Add([ordered]@{
+            id        = $sig.id
+            label     = $sig.label
+            category  = $sig.category
+            apps      = $appHits
+            services  = $svcHits
+            drivers   = $drvHits
+            tasks     = $taskHits
+            processes = $procHits
+        })
+    }
+
+    # .ToArray(), NOT @($avRows): in PowerShell 5.1 wrapping an
+    # OrderedDictionary - or a List holding one - in @() throws "Argument types
+    # do not match" (the same 5.1 defect noted on collectionErrors below).
+    [ordered]@{
+        antivirusAvailable = $avOk
+        antivirus          = $avRows.ToArray()
+        products           = $products.ToArray()
+    }
+}
+
+# =============================================================================
+# SECTION 18 - CRITICAL SERVICES
 # =============================================================================
 
 # A short, deliberate watchlist rather than every service on the machine. These
@@ -973,7 +1328,7 @@ $report.services = Collect 'services' {
 }
 
 # =============================================================================
-# SECTION 16 - RECENT ERROR EVENTS
+# SECTION 19 - RECENT ERROR EVENTS
 # =============================================================================
 
 # Counts and provider names only. Event messages routinely contain usernames,
@@ -1025,7 +1380,7 @@ $report.events = Collect 'events' {
 }
 
 # =============================================================================
-# SECTION 17 - UPLOAD
+# SECTION 20 - UPLOAD
 # =============================================================================
 
 # The spool exists because the alternative is silent data loss. A workstation that
@@ -1166,7 +1521,7 @@ function Send-SpooledReports {
 }
 
 # =============================================================================
-# SECTION 18 - OUTPUT
+# SECTION 21 - OUTPUT
 # =============================================================================
 
 # Duration is filled in last so it measures the real collection cost, and the
